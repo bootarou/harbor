@@ -1,10 +1,16 @@
 # Harbor (nageXym) — Next.js 16 + Prisma 7 本番イメージ。
 # sharp / symbol-sdk のため glibc ベース（bookworm-slim）を使用。
 
+# Node.js のベースイメージは版を固定する（3ステージ共通・ここだけ書き換える）。
+# "node:22-bookworm-slim" のような版なしタグは、docker compose up --build が
+# 手元にキャッシュ済みのイメージを使い回すため、セキュリティ更新が出ても
+# 再ビルドしただけでは古い Node のまま残る。版を書けば確実に取り直される。
+ARG NODE_IMAGE=node:22.23.4-bookworm-slim
+
 ############################
 # 1) 依存インストール
 ############################
-FROM node:22-bookworm-slim AS deps
+FROM ${NODE_IMAGE} AS deps
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 # OpenSSL が無いと Prisma が libssl のバージョンを検出できず openssl-1.1.x 版の
@@ -24,7 +30,7 @@ RUN npm ci
 ############################
 # 2) ビルド
 ############################
-FROM node:22-bookworm-slim AS builder
+FROM ${NODE_IMAGE} AS builder
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 # deps 段と同じ理由で OpenSSL が必要（prisma generate / schema-engine の事前取得）。
@@ -79,7 +85,7 @@ RUN npx prisma migrate diff --from-empty --to-schema prisma/schema.prisma --scri
 ############################
 # 3) 実行
 ############################
-FROM node:22-bookworm-slim AS runner
+FROM ${NODE_IMAGE} AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
