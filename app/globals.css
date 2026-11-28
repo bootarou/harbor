@@ -66,3 +66,46 @@ article :is(h1, h2, h3)[id] {
 @media (prefers-reduced-motion: reduce) {
   .ticker-track { animation: none; }
 }
+
+/* 表（記事本文・エディタ共通）。幅の広い表はスマホで横スクロールさせ、
+   ページ全体が横にはみ出さないようにする。 */
+.prose table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.prose th,
+.prose td {
+  border: 1px solid rgb(209 213 219);
+  padding: 0.4em 0.7em;
+  vertical-align: top;
+  min-width: 4em;
+}
+.prose th {
+  background: rgb(243 244 246);
+  font-weight: 600;
+  text-align: left;
+}
+.prose th > p,
+.prose td > p {
+  margin: 0;
+}
+@media (prefers-color-scheme: dark) {
+  .prose th,
+  .prose td {
+    border-color: rgb(55 65 81);
+  }
+  .prose th {
+    background: rgb(31 41 55);
+  }
+}
+/* エディタで選択中のセル */
+.ProseMirror .selectedCell {
+  background: rgb(204 251 241 / 0.6);
+}
+@media (prefers-color-scheme: dark) {
+  .ProseMirror .selectedCell {
+    background: rgb(19 78 74 / 0.6);
+  }
+}

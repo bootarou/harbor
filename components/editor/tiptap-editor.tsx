@@ -1,11 +1,25 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { useEditor, EditorContent, type Editor } from "@tiptap/react";
+import {
+  useEditor,
+  useEditorState,
+  EditorContent,
+  type Editor,
+} from "@tiptap/react";
+import { Extension } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
+import { TableKit } from "@tiptap/extension-table";
+import { Markdown } from "@tiptap/markdown";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { LinkCard } from "@/components/editor/link-card-node";
+import {
+  MARKDOWN_MAX_CHARS,
+  normalizeMarkdownDoc,
+  shouldPasteAsMarkdown,
+} from "@/lib/markdown-paste";
 
 type Props = {
   initialHTML?: string;
@@ -71,6 +85,44 @@ async function insertUploadedImages(
   }
 }
 
+// Markdown を解析してカーソル位置に挿入する（貼り付け・.md 読み込み共通）。
+// 保存されるのはこれまでどおりエディタの HTML で、保存時にサニタイズされる。
+function insertMarkdown(editor: Editor, markdown: string): boolean {
+  const manager = editor.markdown;
+  if (!manager) return false;
+  const doc = normalizeMarkdownDoc(manager.parse(markdown));
+  const content = doc.content ?? [];
+  if (content.length === 0) return false;
+  return editor.chain().focus().insertContent(content).run();
+}
+
+// Markdown で書かれたテキストの貼り付けを、記号のままではなく書式付きで取り込む。
+// 書式付きの HTML（ブラウザや Word からのコピー）はこれまでどおり HTML として貼る。
+// コードブロック内では Markdown として解釈しない（コードをそのまま貼りたいため）。
+const MarkdownPaste = Extension.create({
+  name: "markdownPaste",
+  addProseMirrorPlugins() {
+    const editor = this.editor;
+    return [
+      new Plugin({
+        key: new PluginKey("markdownPaste"),
+        props: {
+          handlePaste: (view, event) => {
+            const dt = event.clipboardData;
+            if (!dt) return false;
+            if (view.state.selection.$from.parent.type.spec.code) return false;
+            const plain = dt.getData("text/plain");
+            const html = dt.getData("text/html") || undefined;
+            if (!shouldPasteAsMarkdown(plain, html)) return false;
+            event.preventDefault();
+            return insertMarkdown(editor, plain);
+          },
+        },
+      }),
+    ];
+  },
+});
+
 function ToolbarButton({
   active,
   onClick,
@@ -100,6 +152,13 @@ function ToolbarButton({
 
 function Toolbar({ editor }: { editor: Editor }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const mdRef = useRef<HTMLInputElement>(null);
+  // カーソルが表の中にあるかどうか（表の操作ボタンの表示切り替え用）。
+  // ツールバーは入力のたびには再描画されないため、選択の変化を購読する。
+  const inTable = useEditorState({
+    editor,
+    selector: ({ editor: e }) => e.isActive("table"),
+  });
   const [cardOpen, setCardOpen] = useState(false);
   const [cardUrl, setCardUrl] = useState("");
   const [cardLoading, setCardLoading] = useState(false);
@@ -182,6 +241,32 @@ function Toolbar({ editor }: { editor: Editor }) {
         window.alert(
           err instanceof Error ? err.message : "画像のアップロードに失敗しました"
         );
+      }
+    },
+    [editor]
+  );
+
+  // .md ファイルを読み込み、カーソル位置に挿入する。
+  const onPickMarkdown = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      if (file.size > MARKDOWN_MAX_CHARS * 4) {
+        window.alert("ファイルが大きすぎます。");
+        return;
+      }
+      const text = await file.text().catch(() => null);
+      if (text === null) {
+        window.alert("ファイルを読み込めませんでした。");
+        return;
+      }
+      if (text.length > MARKDOWN_MAX_CHARS) {
+        window.alert("ファイルが大きすぎます。");
+        return;
+      }
+      if (!text.trim() || !insertMarkdown(editor, text)) {
+        window.alert("読み込める内容がありませんでした。");
       }
     },
     [editor]
@@ -285,6 +370,78 @@ function Toolbar({ editor }: { editor: Editor }) {
         onChange={onPickImage}
         className="hidden"
       />
+      <ToolbarButton
+        title="表を挿入"
+        active={inTable}
+        onClick={() =>
+          editor
+            .chain()
+            .focus()
+            .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+            .run()
+        }
+      >
+        表
+      </ToolbarButton>
+      <ToolbarButton
+        title="Markdownファイル（.md）を読み込んでカーソル位置に挿入"
+        onClick={() => mdRef.current?.click()}
+      >
+        MD読込
+      </ToolbarButton>
+      <input
+        ref={mdRef}
+        type="file"
+        accept=".md,.markdown,text/markdown,text/plain"
+        onChange={onPickMarkdown}
+        className="hidden"
+      />
+
+      {inTable && (
+        <div className="flex w-full flex-wrap items-center gap-1 border-t border-gray-100 pt-1 text-xs dark:border-gray-800">
+          <span className="px-1 text-gray-500 dark:text-gray-400">表:</span>
+          <ToolbarButton
+            title="下に行を追加"
+            onClick={() => editor.chain().focus().addRowAfter().run()}
+          >
+            ＋行
+          </ToolbarButton>
+          <ToolbarButton
+            title="右に列を追加"
+            onClick={() => editor.chain().focus().addColumnAfter().run()}
+          >
+            ＋列
+          </ToolbarButton>
+          <ToolbarButton
+            title="この行を削除"
+            onClick={() => editor.chain().focus().deleteRow().run()}
+          >
+            −行
+          </ToolbarButton>
+          <ToolbarButton
+            title="この列を削除"
+            onClick={() => editor.chain().focus().deleteColumn().run()}
+          >
+            −列
+          </ToolbarButton>
+          <ToolbarButton
+            title="見出し行の切り替え"
+            onClick={() => editor.chain().focus().toggleHeaderRow().run()}
+          >
+            見出し行
+          </ToolbarButton>
+          <ToolbarButton
+            title="表を削除"
+            onClick={() => {
+              if (window.confirm("この表を削除しますか？")) {
+                editor.chain().focus().deleteTable().run();
+              }
+            }}
+          >
+            表を削除
+          </ToolbarButton>
+        </div>
+      )}
 
       {cardOpen && (
         <div className="mt-1 flex w-full flex-col gap-1">
@@ -333,6 +490,11 @@ export function TiptapEditor({ initialHTML, onChange }: Props) {
       }),
       Image,
       LinkCard,
+      // 表。列幅のドラッグ変更は保存時に style が捨てられるため無効にする。
+      TableKit.configure({ table: { resizable: false } }),
+      // Markdown の解析（貼り付け・.md 読み込みに使う。保存形式は HTML のまま）。
+      Markdown,
+      MarkdownPaste,
     ],
     content: initialHTML ?? "",
     editorProps: {
