@@ -21,7 +21,7 @@ type ImageFormat = "png" | "jpg" | "webp" | "gif";
  * デコーダには既知の脆弱性があるので、sharp に渡す前に実際の形式を
  * 確かめ、許可した4形式以外は解析させない。
  */
-function hasImageMagic(buf: Buffer, format: ImageFormat): boolean {
+export function hasImageMagic(buf: Buffer, format: ImageFormat): boolean {
   const ascii = (start: number, end: number) =>
     buf.subarray(start, end).toString("latin1");
   switch (format) {
