@@ -4,6 +4,7 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { savePost, autosaveDraft, type PostFormState } from "@/app/posts/actions";
+import { MarkdownHelp } from "@/components/editor/markdown-help";
 import { TiptapEditor } from "@/components/editor/tiptap-editor";
 import { TagInput, type TagInputHandle } from "@/components/tag-input";
 import { PostShareModal } from "@/components/post-share-modal";
@@ -830,6 +831,7 @@ export function PostForm({ initial }: { initial: PostInitial }) {
                 setDirty(true);
               }}
             />
+            <MarkdownHelp />
           </div>
 
           {isArticle && (
