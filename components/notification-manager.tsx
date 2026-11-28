@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { subscribePush, hasActivePushSubscription } from "@/lib/push-client";
 
@@ -22,6 +22,7 @@ const SEEN_KEY = "nagexym.notif.lastSeen";
 export function NotificationManager() {
   const { data: session } = useSession();
   const pathname = usePathname();
+  const router = useRouter();
   const userId = session?.user?.id;
 
   // SW 登録。読み込み中に登録するとタブのロードインジケータが止まらなくなることがあるため、
@@ -76,6 +77,10 @@ export function NotificationManager() {
 
         // 初回（基準未設定）は履歴全件を通知しない。基準だけ記録して終了。
         if (!lastSeen) return;
+
+        // 通知ページを開いている間に新着が来たら一覧を取り直し、新しいものを上に出す。
+        if (fresh.length > 0 && pathname === "/notifications") router.refresh();
+
         if (typeof Notification === "undefined" || Notification.permission !== "granted")
           return;
         if (!("serviceWorker" in navigator)) return;
@@ -112,7 +117,7 @@ export function NotificationManager() {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
-  }, [userId, pathname]);
+  }, [userId, pathname, router]);
 
   return null;
 }

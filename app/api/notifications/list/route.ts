@@ -11,7 +11,7 @@ export async function GET() {
   }
   const rows = await prisma.notification.findMany({
     where: { userId: session.user.id },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 30,
   });
 

@@ -12,6 +12,8 @@ import { explorerTxUrl } from "@/lib/explorer";
 import { UserAvatar } from "@/components/user-avatar";
 
 export const metadata = { title: "通知" };
+// 開くたびに最新の通知を取得する（古い一覧が出ないようにキャッシュしない）。
+export const dynamic = "force-dynamic";
 
 function formatDate(d: Date): string {
   return new Intl.DateTimeFormat("ja-JP", {
@@ -30,7 +32,8 @@ export default async function NotificationsPage() {
 
   const notifications = await prisma.notification.findMany({
     where: { userId: me },
-    orderBy: { createdAt: "desc" },
+    // 同時刻（一括作成など）でも順序が揺れないよう id で並びを確定する。
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 50,
   });
 
@@ -38,7 +41,7 @@ export default async function NotificationsPage() {
     // 自分の記事への、他ユーザーのリアクション
     prisma.reaction.findMany({
       where: { post: { authorId: me }, userId: { not: me } },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 50,
       select: {
         id: true,
@@ -59,7 +62,7 @@ export default async function NotificationsPage() {
     // 自分が受け取った Thanks
     prisma.thanks.findMany({
       where: { receiverUserId: me },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 50,
       select: {
         id: true,
