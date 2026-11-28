@@ -2,8 +2,9 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { prisma } from "@/lib/prisma";
 import { addressToDid, getNetworkName, shortAddress } from "@/lib/did";
-import { deriveAddressFromPublicKey, verifySignature } from "@/lib/did/verify";
+import { verifyAndConsumeChallenge } from "@/lib/did/login";
 import { authLog } from "@/lib/audit";
+import { disconnectUserFromVoice } from "@/lib/livekit";
 
 // Symbol DID（チャレンジ署名）認証 (Auth.js v5)。
 // クライアントは /api/auth/challenge で得たメッセージに秘密鍵で署名し、
@@ -37,38 +38,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 
         const network = getNetworkName();
 
-        const challenge = await prisma.challenge.findUnique({
-          where: { id: challengeId },
+        // 署名の検証とチャレンジの消費（同じチャレンジでの成立は最大1回）。
+        const ok = await verifyAndConsumeChallenge({
+          challengeId,
+          address,
+          publicKey,
+          signature,
+          network,
         });
-        // 検証: 存在・未使用・有効期限内・アドレス一致・ネットワーク一致
-        if (
-          !challenge ||
-          challenge.used ||
-          challenge.expiresAt.getTime() < Date.now() ||
-          challenge.address !== address ||
-          challenge.network !== network
-        ) {
-          await authLog("did_login_failed", { address, detail: "challenge" });
-          return null;
-        }
-
-        // 公開鍵→アドレス導出が要求アドレスと一致すること
-        if (deriveAddressFromPublicKey(publicKey) !== address) {
-          await authLog("did_login_failed", { address, detail: "pubkey" });
-          return null;
-        }
-
-        // 署名検証（サーバー保存の message を使用。クライアント申告は信用しない）
-        if (!verifySignature(publicKey, challenge.message, signature)) {
-          await authLog("did_login_failed", { address, detail: "signature" });
-          return null;
-        }
-
-        // nonce（チャレンジ）を使用済みにする
-        await prisma.challenge.update({
-          where: { id: challengeId },
-          data: { used: true },
-        });
+        if (!ok) return null;
 
         // ユーザーの取得 or 作成（初回ログインで新規作成）
         const existing = await prisma.user.findUnique({
@@ -106,6 +84,22 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       },
     }),
   ],
+  events: {
+    // ログアウトしたら harborトーク の接続も切る（LiveKit の接続は Harbor の
+    // セッションと独立しているため、何もしないと音声・画面共有だけ残る）。
+    async signOut(message) {
+      const userId =
+        "token" in message && typeof message.token?.id === "string"
+          ? message.token.id
+          : null;
+      if (!userId) return;
+      const removed = await disconnectUserFromVoice(userId);
+      await authLog("session_revoked", {
+        userId,
+        detail: removed > 0 ? `signout;voice_disconnected=${removed}` : "signout",
+      });
+    },
+  },
   callbacks: {
     jwt({ token, user }) {
       if (user) {

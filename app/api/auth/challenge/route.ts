@@ -3,9 +3,23 @@ import { randomBytes } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { getNetworkName, networkAddressPrefix } from "@/lib/did";
 import { authLog, requestMeta } from "@/lib/audit";
+import { buildChallengeMessage } from "@/lib/did/challenge-message";
 import { getClientIp, rateLimit, tooManyRequests } from "@/lib/ratelimit";
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+
+// 署名メッセージに入れるサービスのドメイン。公開URLの設定を優先する。
+function siteDomain(request: Request): string {
+  const configured = process.env.NEXT_PUBLIC_SITE_URL;
+  if (configured) {
+    try {
+      return new URL(configured).host;
+    } catch {
+      /* 設定が不正ならリクエスト先にフォールバック */
+    }
+  }
+  return new URL(request.url).host;
+}
 
 // ログイン用ワンタイムチャレンジを発行する。
 // 署名対象メッセージはサーバーで生成・保存し、後でクライアント申告の message は信用しない。
@@ -36,16 +50,14 @@ export async function POST(request: Request) {
   const nonce = randomBytes(24).toString("hex");
   const now = new Date();
   const expiresAt = new Date(now.getTime() + CHALLENGE_TTL_MS);
-  const message = [
-    "Login to Harbor",
-    "",
-    "Purpose: Authentication",
-    `Network: ${network}`,
-    `Address: ${address}`,
-    `Nonce: ${nonce}`,
-    `Issued At: ${now.toISOString()}`,
-    `Expires At: ${expiresAt.toISOString()}`,
-  ].join("\n");
+  const message = buildChallengeMessage({
+    domain: siteDomain(request),
+    network,
+    address,
+    nonce,
+    issuedAt: now,
+    expiresAt,
+  });
 
   const challenge = await prisma.challenge.create({
     data: { address, network, nonce, message, expiresAt },

@@ -1,5 +1,6 @@
 import { signIn } from "next-auth/react";
 import { accountFromPrivateKey, signChallenge } from "@/lib/wallet/symbol";
+import { isLoginChallengeMessage } from "@/lib/did/challenge-message";
 
 // 秘密鍵を使って DID ログインを行う（クライアント専用）。
 // 1) アドレスでチャレンジ取得 → 2) 秘密鍵で署名 → 3) 署名のみ signIn 送信。
@@ -23,6 +24,10 @@ export async function didLoginWithPrivateKey(
     message: string;
   };
 
+  // 資産用の鍵で署名するため、Harbor のログイン用メッセージ以外には署名しない。
+  if (!isLoginChallengeMessage(message, acc.address)) {
+    return { ok: false, error: "ログイン用のメッセージではないため署名を中止しました" };
+  }
   const { signature } = signChallenge(privateKey, message);
 
   const result = await signIn("did", {
