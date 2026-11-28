@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hasBearer } from "@/lib/bearer";
 import { archiveStaleTopics } from "@/lib/community/archive";
 
 // 最終投稿から30日投稿のないコミュニティトピックを自動アーカイブする（外部 cron 用）。
@@ -8,7 +9,7 @@ export async function GET(request: Request) {
   if (!secret) {
     return NextResponse.json({ error: "CRON_SECRET が未設定です" }, { status: 503 });
   }
-  if (request.headers.get("authorization") !== `Bearer ${secret}`) {
+  if (!hasBearer(request, secret)) {
     return NextResponse.json({ error: "認証が必要です" }, { status: 401 });
   }
   try {

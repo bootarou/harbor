@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hasBearer } from "@/lib/bearer";
 import { pollAllTips } from "@/lib/tips/poller";
 import { pollAllPurchases } from "@/lib/purchases/poller";
 
@@ -13,7 +14,7 @@ export async function GET(request: Request) {
       { status: 503 }
     );
   }
-  if (request.headers.get("authorization") !== `Bearer ${secret}`) {
+  if (!hasBearer(request, secret)) {
     return NextResponse.json({ error: "認証が必要です" }, { status: 401 });
   }
 

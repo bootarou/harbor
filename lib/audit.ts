@@ -7,7 +7,9 @@ export type AuthEvent =
   | "did_login_failed"
   | "did_register"
   | "smd_synced"
-  | "session_revoked";
+  | "session_revoked"
+  | "admin_action"
+  | "admin_auth_failed";
 
 // 認証関連イベントの監査ログ。失敗してもアプリ動作を止めない。
 export async function authLog(
