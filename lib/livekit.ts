@@ -98,7 +98,9 @@ export async function createVoiceToken(
     // 既定は聴講者。発言はサーバーが権限を更新したときのみ可能になる。
     canPublish: false,
     canSubscribe: true,
-    canPublishData: true,
+    // データチャネルは使っていないため与えない（聴講者が全員へ任意のデータを
+    // 送れてしまうのを防ぐ）。
+    canPublishData: false,
     // 自分で metadata を書き換えられないようにする（なりすまし防止）。
     canUpdateOwnMetadata: false,
   });
@@ -159,7 +161,7 @@ export function getRoomService(cfg: LivekitConfig): RoomServiceClient {
 const SPEAKER_PERMISSION: Partial<ParticipantPermission> = {
   canSubscribe: true,
   canPublish: true,
-  canPublishData: true,
+  canPublishData: false,
   canPublishSources: [TrackSource.MICROPHONE],
   hidden: false,
   recorder: false,
@@ -173,7 +175,7 @@ const SPEAKER_PERMISSION: Partial<ParticipantPermission> = {
 const SCREEN_SHARER_PERMISSION: Partial<ParticipantPermission> = {
   canSubscribe: true,
   canPublish: true,
-  canPublishData: true,
+  canPublishData: false,
   canPublishSources: [
     TrackSource.MICROPHONE,
     TrackSource.SCREEN_SHARE,
@@ -187,7 +189,7 @@ const SCREEN_SHARER_PERMISSION: Partial<ParticipantPermission> = {
 const LISTENER_PERMISSION: Partial<ParticipantPermission> = {
   canSubscribe: true,
   canPublish: false,
-  canPublishData: true,
+  canPublishData: false,
   canPublishSources: [],
   hidden: false,
   recorder: false,
@@ -480,4 +482,35 @@ export async function setSpeaker(
     await svc.updateParticipant(room, userId, { permission: SPEAKER_PERMISSION });
     return { ok: true as const, speakers: current + 1 };
   });
+}
+
+/**
+ * ユーザーをすべての harborトーク から切断する（ログアウト時に呼ぶ）。
+ *
+ * LiveKit の接続は Harbor のセッションとは独立していて、トークンの有効期限は
+ * 入室時にしか確かめられない。何もしないと、Harbor からログアウトしても
+ * 音声・画面共有の接続だけが残る。参加者がいるルームを一覧し、その中から
+ * このユーザーを取り除く。失敗してもログアウトは止めない（ベストエフォート）。
+ */
+export async function disconnectUserFromVoice(userId: string): Promise<number> {
+  const cfg = getLivekitConfig();
+  if (!cfg || isLivekitBackingOff()) return 0;
+  const svc = getRoomService(cfg);
+  let removed = 0;
+  try {
+    const rooms = await svc.listRooms();
+    for (const r of rooms) {
+      if (r.numParticipants === 0) continue;
+      try {
+        await svc.removeParticipant(r.name, userId);
+        removed++;
+        releaseScreenReservation(r.name, userId);
+      } catch {
+        // そのルームにいない（not found）のが通常。何もしない。
+      }
+    }
+  } catch {
+    noteLivekitFailure();
+  }
+  return removed;
 }
