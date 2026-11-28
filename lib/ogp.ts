@@ -1,5 +1,9 @@
 import "server-only";
 import { lookup } from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
+import type { LookupAddress } from "node:dns";
+import { Readable } from "node:stream";
 
 // 外部URLから OGP 情報を取得する。SSRF 対策として:
 // - http/https のみ許可
@@ -104,6 +108,73 @@ async function assertPublicHost(hostname: string): Promise<void> {
   }
 }
 
+// 実際に接続する IP を検証する DNS 解決。
+// http(s).request の lookup に渡すことで「検証した IP」と「接続する IP」を同一にする。
+// 事前に解決して検証し、その後 fetch() に任せる方式だと、fetch が改めて名前解決する
+// 間に DNS の応答を差し替えられる（DNS リバインディング。TTL 0 で 1回目は公開IP、
+// 2回目は 127.0.0.1 や 169.254.169.254 を返す）。ここでは接続直前の解決結果そのものを
+// 検証するので、差し替えの余地がない。
+type LookupCallback = (
+  err: NodeJS.ErrnoException | null,
+  address: string | LookupAddress[],
+  family?: number
+) => void;
+export function pinnedLookup(
+  hostname: string,
+  options: { all?: boolean },
+  callback: LookupCallback
+): void {
+  lookup(hostname, { all: true }).then(
+    (addrs) => {
+      if (addrs.length === 0 || addrs.some((a) => isPrivateIp(a.address))) {
+        callback(new OgpError("このURLは取得できません"), "", 4);
+        return;
+      }
+      if (options.all) callback(null, addrs);
+      else callback(null, addrs[0].address, addrs[0].family);
+    },
+    (err: NodeJS.ErrnoException) => callback(err, "", 4)
+  );
+}
+
+// 1ホップ分の HTTP 取得（リダイレクトは追わない）。接続先 IP は pinnedLookup で検証する。
+// 呼び出し側の互換のため、標準の Response の形で返す。
+export function pinnedRequest(url: URL, init: RequestInit): Promise<Response> {
+  const headers = new Headers(init.headers);
+  // 圧縮を受けない（Node の http は自動で展開しないため、本文をそのまま扱えるように）。
+  headers.set("accept-encoding", "identity");
+  const mod = url.protocol === "https:" ? https : http;
+  return new Promise((resolve, reject) => {
+    const req = mod.request(
+      url,
+      {
+        method: init.method ?? "GET",
+        headers: Object.fromEntries(headers.entries()),
+        lookup: pinnedLookup as unknown as NonNullable<http.RequestOptions["lookup"]>,
+        signal: init.signal ?? undefined,
+      },
+      (res) => {
+        const resHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (v === undefined) continue;
+          resHeaders.set(k, Array.isArray(v) ? v.join(", ") : v);
+        }
+        const status = res.statusCode ?? 502;
+        const noBody = status === 204 || status === 304 || (init.method ?? "GET") === "HEAD";
+        if (noBody) res.resume();
+        resolve(
+          new Response(
+            noBody ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>),
+            { status, headers: resHeaders }
+          )
+        );
+      }
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 // SSRF 安全な fetch。各ホップでホストを再検証し、リダイレクトは手動追従する。
 async function safeFetch(
   startUrl: string,
@@ -121,9 +192,11 @@ async function safeFetch(
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new OgpError("http/https のURLのみ対応しています");
     }
+    // 名前でのブロック（localhost 等）と事前の解決確認。実際の接続先の検証は
+    // pinnedRequest の中で、接続直前の解決結果に対して改めて行う。
     await assertPublicHost(parsed.hostname);
 
-    const res = await fetch(parsed.toString(), { ...rest, redirect: "manual" });
+    const res = await pinnedRequest(parsed, rest);
 
     // リダイレクト以外はそのまま返す。
     if (res.status < 300 || res.status >= 400) return res;
